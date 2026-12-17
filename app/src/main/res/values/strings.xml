@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">Muse 自动批准</string>
+    <string name="service_label">Muse 自动批准</string>
+    <string name="service_desc">监听 Muse（com.facebook.aura）界面上的批准卡片，按你的规则自动点击“总是允许此站点 / 允许”。遇到付款、删除、发送等关键词会跳过并通知你。</string>
+</resources>
