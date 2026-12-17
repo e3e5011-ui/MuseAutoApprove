@@ -38,6 +38,7 @@ class AutoApproveService : AccessibilityService() {
     /** 周期巡检：后台标签、内容没触发事件时也能扫到 */
     private val heartbeat = object : Runnable {
         override fun run() {
+            try { vdKeep() } catch (_: Exception) {}
             if (isTargetForeground()) scan("heartbeat")
             main.postDelayed(this, 2500)
         }
@@ -45,15 +46,27 @@ class AutoApproveService : AccessibilityService() {
 
     override fun onServiceConnected() {
         super.onServiceConnected()
+        instance = this
         prefs = Prefs(this)
         createChannel()
         prefs.log("服务", "无障碍服务已连接")
         main.postDelayed(heartbeat, 2500)
+        bg.execute {
+            if (prefs.autoElevate) {
+                val r = Elevator.elevateAll(this)
+                if (r.channel != Elevator.Channel.NONE) prefs.log("提权", "${r.channel}: " + r.lines.joinToString("；"))
+            }
+        }
+        if (prefs.vdEnabled) main.postDelayed({ vdStart() }, 2000)
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (!::prefs.isInitialized || event == null) return
         val pkg = event.packageName?.toString() ?: return
+        if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED && pkg !in prefs.targets()
+            && pkg != packageName && pkg != "com.android.systemui" && !pkg.contains("inputmethod") && !pkg.contains("keyboard")) {
+            lastForeground = pkg
+        }
         if (pkg !in prefs.targets()) return
         // 防抖：界面连续变化时只扫一次
         main.removeCallbacks(scanPending)
@@ -63,6 +76,7 @@ class AutoApproveService : AccessibilityService() {
     override fun onInterrupt() {}
 
     override fun onDestroy() {
+        if (instance === this) instance = null
         main.removeCallbacksAndMessages(null)
         ocrExecutor.shutdownNow()
         super.onDestroy()
@@ -70,13 +84,62 @@ class AutoApproveService : AccessibilityService() {
 
     // ------------------------------------------------------------------
 
+    /** 所有屏幕（含虚拟屏）上的窗口 */
+    private fun allWindows(): List<AccessibilityWindowInfo> = try {
+        if (Build.VERSION.SDK_INT >= 30) {
+            val sa = windowsOnAllDisplays
+            (0 until sa.size()).flatMap { sa.valueAt(it) }
+        } else windows
+    } catch (_: Exception) { emptyList() }
+
+    private fun dispOf(w: AccessibilityWindowInfo) = if (Build.VERSION.SDK_INT >= 30) w.displayId else Display.DEFAULT_DISPLAY
+
+    /** 目标窗口所在的屏，点击/截屏用 */
+    @Volatile private var targetDisplay = Display.DEFAULT_DISPLAY
+
+    private val bg = Executors.newSingleThreadExecutor()
+    private var lastEnsure = 0L
+    private var lastVdOn = false
+
+    fun vdStart() { bg.execute { val r = com.jinping.museauto.vd.VdClient.ensure(this); main.post { vdNotif(com.jinping.museauto.vd.VdClient.alive(this)) }; android.util.Log.i("MuseAuto", r) } }
+    fun vdStop() { bg.execute { com.jinping.museauto.vd.VdClient.stop(this) }; vdNotif(false) }
+    fun vdPullBack() { bg.execute { com.jinping.museauto.vd.VdClient.cmd(this, "pull") } }
+    fun vdPush() { bg.execute { com.jinping.museauto.vd.VdClient.cmd(this, "push") } }
+
+    /** 守护进程自己管挪屏；这里只负责：它没在跑就拉起，状态通知同步 */
+    private fun vdKeep() {
+        val now = System.currentTimeMillis()
+        val on = com.jinping.museauto.vd.VdClient.alive(this)
+        targetDisplayHint = com.jinping.museauto.vd.VdClient.displayId(this)
+        if (on != lastVdOn) { lastVdOn = on; vdNotif(on) }
+        if (prefs.vdEnabled && !on && now - lastEnsure > 30_000) { lastEnsure = now; vdStart() }
+    }
+    @Volatile private var targetDisplayHint = -1
+
+    private fun vdNotif(on: Boolean) {
+        val nm = getSystemService(NotificationManager::class.java)
+        if (!on) { nm.cancel(VD_NOTIF); return }
+        if (Build.VERSION.SDK_INT >= 26)
+            nm.createNotificationChannel(NotificationChannel(CH_VD, "虚拟屏状态", NotificationManager.IMPORTANCE_LOW))
+        val pi = android.app.PendingIntent.getActivity(this, 1,
+            android.content.Intent(this, PullBackActivity::class.java).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
+            android.app.PendingIntent.FLAG_IMMUTABLE or android.app.PendingIntent.FLAG_UPDATE_CURRENT)
+        val b = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, CH_VD) else @Suppress("DEPRECATION") Notification.Builder(this)
+        val n = b.setSmallIcon(android.R.drawable.ic_menu_view)
+            .setContentTitle("Muse 在后台虚拟屏运行")
+            .setContentText("点这里拉回手机屏")
+            .setOngoing(true)
+            .setContentIntent(pi)
+            .addAction(Notification.Action.Builder(null, "拉回 Muse", pi).build())
+            .build()
+        try { nm.notify(VD_NOTIF, n) } catch (_: SecurityException) {}
+    }
+
     private fun isTargetForeground(): Boolean {
         val targets = prefs.targets()
-        return try {
-            windows.any { w -> w.type == AccessibilityWindowInfo.TYPE_APPLICATION && inT(w.root?.packageName, targets) }
-        } catch (e: Exception) {
-            inT(rootInActiveWindow?.packageName, targets)
-        }
+        val ws = allWindows()
+        if (ws.isEmpty()) return inT(rootInActiveWindow?.packageName, targets)
+        return ws.any { w -> w.type == AccessibilityWindowInfo.TYPE_APPLICATION && inT(w.root?.packageName, targets) }
     }
 
     private fun inT(p: CharSequence?, t: Set<String>) = p != null && p.toString() in t
@@ -85,9 +148,9 @@ class AutoApproveService : AccessibilityService() {
         val targets = prefs.targets()
         val roots = mutableListOf<AccessibilityNodeInfo>()
         try {
-            for (w in windows) {
+            for (w in allWindows()) {
                 val r = w.root ?: continue
-                if (inT(r.packageName, targets)) roots += r
+                if (inT(r.packageName, targets)) { roots += r; targetDisplay = dispOf(w) }
             }
         } catch (_: Exception) {}
         if (roots.isEmpty()) rootInActiveWindow?.let { if (inT(it.packageName, targets)) roots += it }
@@ -115,6 +178,7 @@ class AutoApproveService : AccessibilityService() {
     }
 
     private val softDone = LinkedHashMap<String, Long>()
+    private val softTries = HashMap<String, Int>()
 
     private fun softSeen(sig: String): Boolean {
         val now = System.currentTimeMillis()
@@ -136,7 +200,13 @@ class AutoApproveService : AccessibilityService() {
             }
             is Matcher.SoftDecision.Act -> {
                 val s = d.soft
-                if (softSeen(s.sig)) return false
+                if (softSeen(s.sig)) {
+                    // 点了 8 秒后按钮还在、且仍是最新一条：上次多半点空了，最多重试 3 次
+                    val t = softDone[s.sig] ?: 0L; val n = softTries[s.sig] ?: 1
+                    if (!(s.button != null && s.isLast && n < 3 && System.currentTimeMillis() - t > 8000)) return false
+                    softTries[s.sig] = n + 1
+                    prefs.log("软授权", "按钮还在，重试第 ${n + 1} 次")
+                } else softTries[s.sig] = 1
                 val btn = s.button
                 if (btn == null && !(prefs.softTypeFallback && s.isLast)) return false
                 softDone[s.sig] = System.currentTimeMillis()
@@ -256,7 +326,9 @@ class AutoApproveService : AccessibilityService() {
 
     private fun tap(r: Rect): Boolean {
         val p = Path().apply { moveTo(r.exactCenterX(), r.exactCenterY()) }
-        val g = GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(p, 0, 60)).build()
+        val b = GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(p, 0, 60))
+        if (Build.VERSION.SDK_INT >= 30) b.setDisplayId(targetDisplay)
+        val g = b.build()
         return dispatchGesture(g, null, null)
     }
 
@@ -269,7 +341,7 @@ class AutoApproveService : AccessibilityService() {
         val now = SystemClock.elapsedRealtime()
         if (ocrRunning || now - lastOcrAt < 3000) return
         lastOcrAt = now; ocrRunning = true
-        takeScreenshot(Display.DEFAULT_DISPLAY, ocrExecutor, object : TakeScreenshotCallback {
+        takeScreenshot(targetDisplay, ocrExecutor, object : TakeScreenshotCallback {
             override fun onSuccess(result: ScreenshotResult) {
                 val hw = Bitmap.wrapHardwareBuffer(result.hardwareBuffer, result.colorSpace)
                 val bmp = hw?.copy(Bitmap.Config.ARGB_8888, false)
@@ -314,5 +386,23 @@ class AutoApproveService : AccessibilityService() {
         try { nm.notify((System.currentTimeMillis() % 100000).toInt(), n) } catch (_: SecurityException) {}
     }
 
-    companion object { private const val CH = "museauto_alerts" }
+    companion object {
+        private const val CH = "museauto_alerts"
+        private const val CH_VD = "museauto_vd"
+        private const val VD_NOTIF = 4242
+        @Volatile var instance: AutoApproveService? = null
+        @Volatile var lastForeground: String? = null
+
+        /** 批完后切回之前的应用；没有记录或是桌面就回桌面 */
+        fun goBack(c: android.content.Context, prev: String?) {
+            val launch = prev?.let { c.packageManager.getLaunchIntentForPackage(it) }
+            val home = android.content.Intent(android.content.Intent.ACTION_MAIN).addCategory(android.content.Intent.CATEGORY_HOME)
+            val isLauncher = prev != null && c.packageManager.resolveActivity(home, 0)?.activityInfo?.packageName == prev
+            if (launch != null && !isLauncher) {
+                try { c.startActivity(launch.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)); return } catch (_: Exception) {}
+            }
+            instance?.performGlobalAction(GLOBAL_ACTION_HOME)
+                ?: c.startActivity(home.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+        }
+    }
 }

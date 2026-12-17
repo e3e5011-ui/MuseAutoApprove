@@ -85,6 +85,47 @@ class Prefs(ctx: Context) : MatchCfg {
         get() = sp.getBoolean("softType", false)
         set(v) = sp.edit().putBoolean("softType", v).apply()
 
+    /** 后台批准（通知监听） */
+    var bgApprove: Boolean
+        get() = sp.getBoolean("bgApprove", true)
+        set(v) = sp.edit().putBoolean("bgApprove", v).apply()
+    var bgBringFront: Boolean
+        get() = sp.getBoolean("bgFront", true)
+        set(v) = sp.edit().putBoolean("bgFront", v).apply()
+    var bgWake: Boolean
+        get() = sp.getBoolean("bgWake", true)
+        set(v) = sp.edit().putBoolean("bgWake", v).apply()
+    var bgAnyNotif: Boolean
+        get() = sp.getBoolean("bgAny", false)
+        set(v) = sp.edit().putBoolean("bgAny", v).apply()
+    var notifLog: Boolean
+        get() = sp.getBoolean("notifLog", true)
+        set(v) = sp.edit().putBoolean("notifLog", v).apply()
+
+    /** 后台虚拟屏（root） */
+    var vdEnabled: Boolean
+        get() = sp.getBoolean("vd", false)
+        set(v) = sp.edit().putBoolean("vd", v).apply()
+    var vdKeepAwake: Boolean
+        get() = sp.getBoolean("vdKeepAwake", true)
+        set(v) = sp.edit().putBoolean("vdKeepAwake", v).apply()
+    var vdAutoReturn: Boolean
+        get() = sp.getBoolean("vdReturn", true)
+        set(v) = sp.edit().putBoolean("vdReturn", v).apply()
+    val vdW get() = sp.getInt("vdW", 720)
+    val vdH get() = sp.getInt("vdH", 1600)
+    val vdDpi get() = sp.getInt("vdDpi", 320)
+
+    var vdSpawnAt: Long
+        get() = sp.getLong("vdSpawnAt", 0)
+        set(v) = sp.edit().putLong("vdSpawnAt", v).commit().let { }
+    var autoElevate: Boolean
+        get() = sp.getBoolean("autoElevate", true)
+        set(v) = sp.edit().putBoolean("autoElevate", v).apply()
+    var vdStatus: String?
+        get() = sp.getString("vdStatus", null)
+        set(v) = sp.edit().putString("vdStatus", v).apply()
+
     var clickCount: Int
         get() = sp.getInt("clickCount", 0)
         set(v) = sp.edit().putInt("clickCount", v).apply()

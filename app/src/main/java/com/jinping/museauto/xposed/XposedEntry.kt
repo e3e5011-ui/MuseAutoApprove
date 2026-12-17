@@ -65,6 +65,21 @@ class XposedEntry : IXposedHookLoadPackage {
             }
         })
 
+        // 你在桌面点 Muse 图标、而 Muse 正在虚拟屏上：通知 App 把它拉回手机屏
+        XposedHelpers.findAndHookMethod(android.app.Activity::class.java, "onNewIntent", Intent::class.java, object : XC_MethodHook() {
+            override fun afterHookedMethod(param: MethodHookParam) {
+                try {
+                    val i = param.args[0] as? Intent ?: return
+                    if (i.action != Intent.ACTION_MAIN || i.categories?.contains(Intent.CATEGORY_LAUNCHER) != true) return
+                    if (i.getBooleanExtra("museauto", false)) return
+                    val a = param.thisObject as android.app.Activity
+                    @Suppress("DEPRECATION")
+                    val d = if (android.os.Build.VERSION.SDK_INT >= 30) a.display?.displayId ?: 0 else a.windowManager.defaultDisplay.displayId
+                    if (d != 0) Scanner.report("pull", "桌面点了 Muse（在屏 #$d）")
+                } catch (_: Throwable) {}
+            }
+        })
+
         // 每个窗口（Activity、Dialog、PopupWindow、BottomSheet）加到屏幕上时挂监听
         val wmg = XposedHelpers.findClass("android.view.WindowManagerGlobal", lp.classLoader)
         XposedBridge.hookAllMethods(wmg, "addView", object : XC_MethodHook() {
@@ -196,6 +211,7 @@ object Scanner {
     }
 
     private val softDone = LinkedHashMap<String, Long>()
+    private val softTries = HashMap<String, Int>()
     private fun softSeen(sig: String, now: Long): Boolean {
         softDone.entries.removeAll { now - it.value > 30 * 60_000L }
         return softDone.containsKey(sig)
@@ -213,7 +229,12 @@ object Scanner {
             }
             is Matcher.SoftDecision.Act -> {
                 val s = d.soft
-                if (softSeen(s.sig, now)) return
+                if (softSeen(s.sig, now)) {
+                    val t = softDone[s.sig] ?: 0L; val n = softTries[s.sig] ?: 1
+                    if (!(s.button != null && s.isLast && n < 3 && now - t > 8000)) return
+                    softTries[s.sig] = n + 1
+                    report("软授权", "按钮还在，重试第 ${n + 1} 次")
+                } else softTries[s.sig] = 1
                 val btn = s.button
                 if (btn == null && !(cfg.softType && s.isLast)) return
                 softDone[s.sig] = now

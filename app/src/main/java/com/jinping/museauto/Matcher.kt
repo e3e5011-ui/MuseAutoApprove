@@ -125,7 +125,8 @@ object Matcher {
         if (!card.contains("动作") ) return SoftDecision.None
         val below = elements.filter { it.bounds.top >= anchor.bounds.bottom - 4 && it !== btn && it !== anchor }
         val isLast = below.none { it.text.trim().length > 14 && !it.text.contains("发消息") && !it.text.contains("message", true) }
-        val s = Soft(btn, anchor, card, card.hashCode().toString(), isLast)
+        val key = card.lines().filter { it.contains("动作") || it.contains("拦截") || it.contains("批准后") }.joinToString("|").ifEmpty { card }
+        val s = Soft(btn, anchor, card, key.hashCode().toString(), isLast)
         val lower = card.lowercase(Locale.ROOT)
         prefs.blocked().firstOrNull { kw -> keywordHit(lower, kw.lowercase(Locale.ROOT)) }?.let {
             return SoftDecision.Skip("软授权命中关键词「$it」", s)

@@ -9,9 +9,12 @@ import com.jinping.museauto.Prefs
 class LogReceiver : BroadcastReceiver() {
     override fun onReceive(c: Context, i: Intent) {
         val p = Prefs(c)
-        p.xposedSeenAt = System.currentTimeMillis()
+        val k0 = i.getStringExtra("k")
+        if (k0 != "vdst" && k0 != "虚拟屏" && k0 != "提权") p.xposedSeenAt = System.currentTimeMillis()
         val k = i.getStringExtra("k") ?: return
         val m = i.getStringExtra("m") ?: ""
+        if (k == "vdst") { p.vdStatus = m; return }
+        if (k == "pull") { p.log("虚拟屏", m); com.jinping.museauto.AutoApproveService.instance?.vdPullBack(); return }
         if (k == "hello") { if (m.isNotEmpty()) p.log("模块", m); return }
         if (k.startsWith("批准")) p.clickCount = p.clickCount + 1
         p.log(k, m)

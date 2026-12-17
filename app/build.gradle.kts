@@ -7,26 +7,30 @@ android {
     compileSdk = 35
     buildToolsVersion = "35.0.0"
     lint { checkReleaseBuilds = false; abortOnError = false }
+    buildFeatures { buildConfig = true }
     defaultConfig {
         applicationId = "com.jinping.museauto"
         minSdk = 26
         targetSdk = 35
-        versionCode = 4
-        versionName = "1.3.0"
+        versionCode = 12
+        versionName = "1.6.2"
     }
+    // 仓库根目录有 release.jks 时用正式签名，否则回退 debug 签名（保证 CI / 干净检出能直接出包）
+    val releaseJks = rootProject.file("release.jks")
     signingConfigs {
-        create("rel") {
-            storeFile = file("../release.jks")
-            storePassword = System.getenv("KS_PASS") ?: "museauto"
-            keyAlias = "museauto"
-            keyPassword = System.getenv("KS_PASS") ?: "museauto"
+        if (releaseJks.exists()) {
+            create("rel") {
+                storeFile = releaseJks
+                storePassword = System.getenv("KS_PASS") ?: "museauto"
+                keyAlias = "museauto"
+                keyPassword = System.getenv("KS_PASS") ?: "museauto"
+            }
         }
     }
     buildTypes {
         release {
             isMinifyEnabled = false
-            val ks = file("../release.jks")
-            signingConfig = if (ks.exists()) signingConfigs.getByName("rel") else signingConfigs.getByName("debug")
+            signingConfig = if (releaseJks.exists()) signingConfigs.getByName("rel") else signingConfigs.getByName("debug")
         }
     }
     compileOptions {
@@ -41,4 +45,6 @@ dependencies {
     implementation("com.google.mlkit:text-recognition-chinese:16.0.1")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.8.1")
+    implementation("dev.rikka.shizuku:api:13.1.5")
+    implementation("dev.rikka.shizuku:provider:13.1.5")
 }
